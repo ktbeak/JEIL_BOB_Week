@@ -1,0 +1,305 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>마산제일여자중학교 급식 알리미</title>
+    <!-- Tailwind CSS 연동 -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Lucide 아이콘 연동 -->
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <style>
+        /* 커스텀 애니메이션 (React의 tailwindcss-animate 대체) */
+        @keyframes slideDownFadeIn {
+            from { opacity: 0; transform: translateY(-8px); }
+            to { opacity: 1; transform: translateY(0); }
+        }
+        .animate-dropdown {
+            animation: slideDownFadeIn 0.3s ease-out forwards;
+        }
+        
+        /* 세부사항 열릴 때 아이콘 회전 효과 */
+        details[open] summary svg.dropdown-arrow {
+            transform: rotate(180deg);
+        }
+    </style>
+</head>
+<body class="bg-rose-50/30 font-sans text-slate-800 min-h-screen">
+    <div id="app-root" class="p-4 md:p-8"></div>
+
+    <script>
+        // 전역 상태 변수 선언
+        let loading = true;
+        let error = null;
+        let meals = [];
+        let weekDates = [];
+        let baseDate = new Date();
+
+        // API 및 학교 식별 코드
+        const ATPT_OFCDC_SC_CODE = "S10"; // 경상남도교육청
+        const SD_SCHUL_CODE = "9010093"; // 마산제일여자중학교 행정표준코드
+
+        // 날짜 관련 유틸리티 함수
+        const getWeekDates = (targetDate) => {
+            const now = new Date(targetDate);
+            const day = now.getDay(); // 0(일) ~ 6(토)
+            const diff = now.getDate() - day + (day === 0 ? -6 : 1);
+            
+            const dates = [];
+            for (let i = 0; i < 5; i++) {
+                const d = new Date(now.getFullYear(), now.getMonth(), diff + i);
+                const yyyy = d.getFullYear();
+                const mm = String(d.getMonth() + 1).padStart(2, '0');
+                const dd = String(d.getDate()).padStart(2, '0');
+                dates.push(`${yyyy}${mm}${dd}`);
+            }
+            return dates;
+        };
+
+        const getWeekDisplayString = (date) => {
+            const now = new Date();
+            const getMonday = (d) => {
+                const nd = new Date(d);
+                const day = nd.getDay();
+                const diff = nd.getDate() - day + (day === 0 ? -6 : 1);
+                return new Date(nd.getFullYear(), nd.getMonth(), diff).getTime();
+            };
+            const diff = Math.round((getMonday(date) - getMonday(now)) / (7 * 24 * 60 * 60 * 1000));
+            
+            if (diff === 0) return "이번 주";
+            if (diff === -1) return "지난 주";
+            if (diff === 1) return "다음 주";
+            if (diff > 1) return `${diff}주 뒤`;
+            return `${Math.abs(diff)}주 전`;
+        };
+
+        const formatDate = (dateStr) => {
+            const year = dateStr.substring(0, 4);
+            const month = dateStr.substring(4, 6);
+            const day = dateStr.substring(6, 8);
+            const date = new Date(`${year}-${month}-${day}`);
+            const week = ['일', '월', '화', '수', '목', '금', '토'];
+            return `${parseInt(month)}월 ${parseInt(day)}일 (${week[date.getDay()]})`;
+        };
+
+        const cleanMenu = (menuHtml) => {
+            if (!menuHtml) return [];
+            return menuHtml
+                .replace(/[^가-힣a-zA-Z0-9\s<br/>]/g, '')
+                .replace(/[0-9]+/g, '')
+                .split('<br/>')
+                .map(item => item.trim())
+                .filter(item => item !== '');
+        };
+
+        // 데이터 페칭 함수
+        const fetchMeals = async () => {
+            loading = true;
+            error = null;
+            render(); // 로딩 화면 표시
+
+            const dates = getWeekDates(baseDate);
+            weekDates = dates;
+
+            try {
+                const fromDate = dates[0];
+                const toDate = dates[4];
+                
+                const url = `https://open.neis.go.kr/hub/mealServiceDietInfo?Type=json&ATPT_OFCDC_SC_CODE=${ATPT_OFCDC_SC_CODE}&SD_SCHUL_CODE=${SD_SCHUL_CODE}&MLSV_FROM_YMD=${fromDate}&MLSV_TO_YMD=${toDate}&MMEAL_SC_CODE=2`;
+                
+                const response = await fetch(url);
+                const data = await response.json();
+
+                if (data.mealServiceDietInfo) {
+                    meals = data.mealServiceDietInfo[1].row;
+                } else if (data.RESULT && data.RESULT.CODE === 'INFO-200') {
+                    meals = [];
+                } else {
+                    meals = [];
+                    error = "급식 데이터를 가져오는 데 문제가 발생했습니다.";
+                }
+            } catch (err) {
+                error = "네트워크 오류가 발생했습니다. 잠시 후 다시 시도해 주세요.";
+                console.error(err);
+            } finally {
+                loading = false;
+                render(); // 결과 화면 렌더링
+            }
+        };
+
+        // 글로벌 이벤트 핸들러 선언
+        window.handlePrevWeek = () => {
+            const newDate = new Date(baseDate);
+            newDate.setDate(newDate.getDate() - 7);
+            baseDate = newDate;
+            fetchMeals();
+        };
+
+        window.handleNextWeek = () => {
+            const newDate = new Date(baseDate);
+            newDate.setDate(newDate.getDate() + 7);
+            baseDate = newDate;
+            fetchMeals();
+        };
+
+        // UI 렌더링 함수
+        const render = () => {
+            const root = document.getElementById('app-root');
+            
+            // 헤더 영역 HTML
+            let html = `
+            <div class="max-w-7xl mx-auto">
+                <header class="bg-white rounded-3xl shadow-sm p-6 md:p-8 mb-8 border border-rose-100">
+                    <div class="flex items-center justify-between flex-wrap gap-4">
+                        <div>
+                            <div class="flex items-center gap-3 mb-3">
+                                <div class="p-2.5 bg-rose-100 rounded-xl text-rose-500">
+                                    <i data-lucide="utensils" class="w-7 h-7"></i>
+                                </div>
+                                <h1 class="text-2xl md:text-3xl font-extrabold text-slate-800 tracking-tight">
+                                    마산제일여자중학교
+                                </h1>
+                            </div>
+                            
+                            <div class="flex items-center gap-1 bg-white border border-rose-200 rounded-full p-1 shadow-sm mt-3 w-max transition-all hover:shadow-md">
+                                <button onclick="window.handlePrevWeek()" class="flex items-center justify-center w-8 h-8 rounded-full hover:bg-rose-100 text-rose-500 transition-colors" title="이전 주">
+                                    <i data-lucide="chevron-left" class="w-5 h-5"></i>
+                                </button>
+                                <span class="text-slate-600 font-medium text-sm px-3 flex items-center gap-1.5 whitespace-nowrap select-none">
+                                    <i data-lucide="calendar" class="w-4 h-4 text-rose-400"></i>
+                                    ${getWeekDisplayString(baseDate)} 맛있는 급식 식단표 🍱
+                                </span>
+                                <button onclick="window.handleNextWeek()" class="flex items-center justify-center w-8 h-8 rounded-full hover:bg-rose-100 text-rose-500 transition-colors" title="다음 주">
+                                    <i data-lucide="chevron-right" class="w-5 h-5"></i>
+                                </button>
+                            </div>
+                        </div>
+                        <div class="hidden sm:flex items-center justify-center bg-rose-50 text-rose-600 px-4 py-2 rounded-full font-semibold text-sm border border-rose-100 shadow-inner">
+                            <i data-lucide="heart" class="w-4 h-4 mr-1.5 fill-rose-200 text-rose-200"></i>
+                            오늘도 맛있는 하루 보내세요!
+                        </div>
+                    </div>
+                </header>
+            `;
+
+            // 상태에 따른 본문 렌더링 (로딩, 에러, 성공)
+            if (loading) {
+                html += `
+                <div class="flex flex-col items-center justify-center py-32 bg-white rounded-3xl shadow-sm border border-rose-100">
+                    <i data-lucide="loader-2" class="animate-spin text-rose-400 mb-4 w-14 h-14"></i>
+                    <p class="text-slate-500 font-medium text-lg">제일여중의 급식 정보를 예쁘게 불러오고 있습니다...</p>
+                </div>`;
+            } else if (error) {
+                html += `
+                <div class="bg-white border-2 border-red-100 text-red-600 p-8 rounded-3xl text-center shadow-sm">
+                    <i data-lucide="info" class="mx-auto mb-3 text-red-400 w-10 h-10"></i>
+                    <p class="text-lg font-medium">${error}</p>
+                </div>`;
+            } else {
+                html += `<div class="flex overflow-x-auto lg:grid lg:grid-cols-5 gap-3 lg:gap-4 pb-6 snap-x">`;
+                
+                weekDates.forEach((dateStr) => {
+                    const dayMeal = meals.find(m => m.MLSV_YMD === dateStr);
+                    const todayStr = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+                    const isToday = todayStr === dateStr;
+
+                    const borderClass = isToday ? 'border-2 border-rose-300 shadow-md ring-4 ring-rose-50 transform lg:-translate-y-1' : 'border border-slate-100 shadow-sm hover:border-rose-200 hover:shadow-md';
+                    const headerBgClass = isToday ? 'bg-rose-50/50' : 'bg-slate-50/50 border-b border-slate-100';
+                    const titleColorClass = isToday ? 'text-rose-600' : 'text-slate-700';
+
+                    html += `
+                    <div class="min-w-[85vw] sm:min-w-[280px] shrink-0 lg:w-auto lg:min-w-0 bg-white rounded-3xl overflow-hidden transition-all duration-300 snap-center flex flex-col ${borderClass}">
+                        <div class="px-4 lg:px-5 py-4 flex flex-col gap-3 ${headerBgClass}">
+                            <div class="flex items-center justify-between">
+                                <span class="font-bold text-lg tracking-tight whitespace-nowrap ${titleColorClass}">
+                                    ${formatDate(dateStr)}
+                                </span>
+                                <span class="text-[11px] bg-emerald-100 text-emerald-700 px-2 py-1 rounded-md font-bold tracking-tight shrink-0">
+                                    중식
+                                </span>
+                            </div>
+                            
+                            <div class="flex items-center gap-2 flex-wrap">
+                                <span class="text-xs bg-white px-2.5 py-1 rounded-full border border-slate-200 text-slate-500 font-semibold shadow-sm inline-block w-max">
+                                    ${dayMeal ? dayMeal.CAL_INFO : '칼로리 정보 없음'}
+                                </span>
+                                ${isToday ? `
+                                <span class="text-[11px] bg-rose-500 text-white px-2.5 py-1 rounded-full font-bold shadow-sm flex items-center gap-1 w-max">
+                                    <i data-lucide="heart" class="w-2.5 h-2.5 fill-white text-white"></i>
+                                    TODAY
+                                </span>
+                                ` : ''}
+                            </div>
+                        </div>
+                        
+                        <div class="p-4 md:p-5 flex-grow">
+                            ${dayMeal ? `
+                            <ul class="flex flex-col gap-2">
+                                ${cleanMenu(dayMeal.DDISH_NM).map(item => `
+                                <li class="bg-white border border-slate-200 text-slate-700 px-3 py-2 rounded-xl text-sm font-semibold hover:bg-rose-50 hover:border-rose-300 hover:text-rose-600 transition-all cursor-default shadow-sm flex items-center gap-2">
+                                    <span class="w-1.5 h-1.5 rounded-full bg-rose-400 shrink-0"></span>
+                                    <span class="break-keep">${item}</span>
+                                </li>
+                                `).join('')}
+                            </ul>
+                            ` : `
+                            <div class="text-center py-8 text-slate-400 bg-slate-50 rounded-2xl border-2 border-dashed border-slate-200 font-medium text-sm h-full flex items-center justify-center">
+                                오늘은 급식 정보가<br/>없거나 휴일입니다. 🌸
+                            </div>
+                            `}
+                        </div>
+
+                        ${dayMeal && dayMeal.NTR_INFO ? `
+                        <div class="px-5 py-4 bg-slate-50/80 border-t border-slate-100 mt-auto">
+                           <details class="group cursor-pointer">
+                              <summary class="text-xs text-slate-500 hover:text-rose-500 transition-colors font-semibold focus:outline-none list-none flex items-center gap-2 select-none">
+                                <span class="w-5 h-5 rounded-full bg-white border border-slate-200 flex items-center justify-center shadow-sm shrink-0">
+                                  <svg class="dropdown-arrow transition-transform duration-200" width="8" height="5" viewBox="0 0 10 6" fill="none" xmlns="http://www.w3.org/2000/svg">
+                                    <path d="M1 1L5 5L9 1" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                                  </svg>
+                                </span>
+                                상세 영양 성분
+                              </summary>
+                              <div class="mt-3 text-xs text-slate-600 grid grid-cols-1 gap-2 animate-dropdown">
+                                ${dayMeal.NTR_INFO.split('<br/>').map(info => {
+                                  const parts = info.split(':');
+                                  if(parts.length < 2) return '';
+                                  const name = parts[0].trim();
+                                  const value = parts[1].trim();
+                                  return `
+                                    <div class="bg-white px-2.5 py-1.5 rounded-lg border border-slate-100 shadow-sm flex justify-between items-center">
+                                      <span class="text-slate-400 font-medium">${name}</span>
+                                      <span class="font-semibold text-slate-700">${value}</span>
+                                    </div>
+                                  `;
+                                }).join('')}
+                              </div>
+                           </details>
+                        </div>
+                        ` : ''}
+                    </div>
+                    `;
+                });
+                
+                html += `</div>`;
+            }
+
+            // 푸터 영역 HTML
+            html += `
+                <footer class="mt-12 text-center text-slate-400 text-sm pb-8 border-t border-slate-200 pt-8">
+                    <p class="font-semibold text-slate-500">© K.T.Beak Partner | Masan Jeil Girls' MS 급식 알리미</p>
+                    <p class="mt-2 text-xs">본 서비스는 교육부 나이스(NEIS) 오픈 API의 공공데이터를 활용하여 제작되었습니다.</p>
+                </footer>
+            </div>`;
+
+            root.innerHTML = html;
+            
+            // 삽입된 HTML 내의 Lucide 아이콘 렌더링
+            lucide.createIcons();
+        };
+
+        // 초기 데이터 로딩 시작
+        fetchMeals();
+    </script>
+</body>
+</html>
